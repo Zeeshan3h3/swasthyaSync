@@ -1,19 +1,4 @@
-"""
-SwasthyaSync — FastAPI Backend Server (Optimized)
 
-Changes:
-  - STT/TTS endpoints are now truly async (run blocking I/O in thread pool)
-  - WebSocket handler times each step to identify bottlenecks
-  - Added logging for every major operation
-
-Endpoints:
-  WebSocket /ws/session  — real-time conversation loop
-  POST     /api/session   — create a new session
-  POST     /api/ocr       — upload and process a document image
-  GET      /api/record/{session_id} — get the patient record
-  POST     /api/stt       — speech to text
-  POST     /api/tts       — text to speech
-"""
 
 from __future__ import annotations
 import json

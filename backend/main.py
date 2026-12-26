@@ -22,6 +22,7 @@ import time
 import asyncio
 import sys
 
+# asyncio is used to do things synchronously and also win32 checks for all types of windows and doing this policy here
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
@@ -73,6 +74,28 @@ async def cleanup_stale_sessions():
         except Exception as e:
             logger.error(f"Error in cleanup task: {e}")
 
+async def keep_db_alive():
+    """Periodically run a lightweight DB query so Supabase free tier stays active."""
+    try:
+        interval_hours = max(1.0, float(os.getenv("DB_KEEPALIVE_INTERVAL_HOURS", "72")))
+    except ValueError:
+        interval_hours = 72.0
+    interval_seconds = interval_hours * 3600
+    while True:
+        try:
+            await asyncio.sleep(interval_seconds)
+            import database
+            if database._pool:
+                async with database._pool.acquire() as conn:
+                    await conn.fetchval("SELECT 1")
+                logger.info(f"DB keep-alive ping succeeded (interval={interval_hours}h).")
+            else:
+                logger.warning("DB keep-alive skipped: database pool is not initialized.")
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.error(f"DB keep-alive ping failed: {e}")
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("SwasthyaSync backend starting...")
@@ -90,15 +113,18 @@ async def lifespan(app: FastAPI):
         logger.error(f"Failed to start PDFEngine: {e}")
         
     cleanup_task = asyncio.create_task(cleanup_stale_sessions())
+    keepalive_task = asyncio.create_task(keep_db_alive())
     
     yield
     
     logger.info("SwasthyaSync backend shutting down.")
-    cleanup_task.cancel()
-    try:
-        await cleanup_task
-    except asyncio.CancelledError:
-        pass
+    for task in (cleanup_task, keepalive_task):
+        task.cancel()
+    for task in (cleanup_task, keepalive_task):
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
     if _pdf_engine is not None:
         try:
             await _pdf_engine.stop()
@@ -140,6 +166,20 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 async def health_check():
     """Deployment health probe endpoint."""
     return {"status": "healthy", "service": "SwasthyaSync API", "version": "2.0.0"}
+
+@app.get("/health/db")
+async def db_health_check():
+    """Lightweight database ping endpoint (also usable by external keep-alive cron jobs)."""
+    import database
+    if not database._pool:
+        return JSONResponse(status_code=503, content={"status": "unhealthy", "db": "pool_not_initialized"})
+    try:
+        async with database._pool.acquire() as conn:
+            await conn.fetchval("SELECT 1")
+        return {"status": "healthy", "db": "reachable"}
+    except Exception as e:
+        logger.error(f"DB health check failed: {e}")
+        return JSONResponse(status_code=503, content={"status": "unhealthy", "db": "unreachable"})
 
 @app.post("/api/session")
 async def create_session(
@@ -515,7 +555,6 @@ async def websocket_session(ws: WebSocket, session_id: str = Query(None)):
                 previous_history = msg.get("previous_history")
                 if previous_history:
                     dm.set_previous_history(previous_history)
-
                 # Bridge: set patient_id so summaries/queue can find this patient
                 patient_id = msg.get("patient_id")
                 if patient_id:
