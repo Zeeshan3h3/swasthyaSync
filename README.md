@@ -441,6 +441,6 @@ VITE_WS_URL=ws://localhost:8000/ws/session
 <div align="center">
 
 ### 🏆 SwasthyaSync — Engineering Better Healthcare for 1.4 Billion Citizens
-*Developed with pride for Smart India Hackathon 2024*
+*Developed with pride for Smart India Hackathon 2026*
 
 </div>
